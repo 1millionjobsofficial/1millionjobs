@@ -1,0 +1,1 @@
+{"name":"2millionjobs","private":true,"engines":{"node":">=22.13"},"scripts":{"start":"node --env-file-if-exists=.env backend/server.js"},"dependencies":{"express":"^5.1.0","multer":"^2.0.2"}}
