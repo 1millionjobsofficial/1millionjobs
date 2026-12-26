@@ -1,11 +1,12 @@
 const $ = s => document.querySelector(s);
 // Text is always added as text, never as HTML, because applicants type it
 function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
+const API = window.API_URL || '';
 async function api(url, method = 'GET', body) {
-  const r = await fetch('/api/admin/' + url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  const r = await fetch(API + '/api/admin/' + url, { method, credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && url !== 'login') login();
-  if (!r.ok) throw new Error(j.error || 'Request failed');
+  if (!r.ok) throw new Error(j.error || 'Request failed (error ' + r.status + ')');
   return j;
 }
 let data, tab = 'apps';
@@ -29,7 +30,7 @@ function appCard(a) {
   status.value = a.status;
   return el('div', { className: 'card' }, el('b', {}, `${a.name} — ${a.job}${a.withdrawn ? ' (withdrawn)' : ''}`),
     el('div', {}, `${a.email} · ${a.phone} · ${a.address}`), el('div', {}, `${a.gender || ''} · ${a.extra || ''} · GH₵${a.fee} · ${a.created.slice(0, 10)}`), el('div', {}, a.note || ''),
-    el('div', { className: 'row' }, status, el('a', { className: 'btn', href: `/api/admin/applications/${a.id}/cv` }, 'Download CV')));
+    el('div', { className: 'row' }, status, el('a', { className: 'btn', href: `${API}/api/admin/applications/${a.id}/cv` }, 'Download CV')));
 }
 function jobCard(j) {
   return el('div', { className: 'card' }, el('b', {}, j.t + (j.closed ? ' (closed)' : '')), el('div', {}, `${j.co} · ${j.loc} · ${j.pay}`),
