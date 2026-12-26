@@ -301,7 +301,7 @@ function live(j){return!j.closed&&!(j.pub&&j.pub>today())&&!(j.exp&&j.exp<today(
 function day(d){return new Date(d+"T00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"})}
 var PUB='<div class="pub"><span class="pa"></span>2 Million Jobs <svg width="16" height="16" viewBox="0 0 24 24" role="img" aria-label="Verified" style="flex:none"><path fill="#1d9bf0" d="M12 1l2.6 2.1 3.3-.2.9 3.2 2.8 1.8L20.4 11l1.2 3.1-2.8 1.8-.9 3.2-3.3-.2L12 21l-2.6-2.1-3.3.2-.9-3.2-2.8-1.8L3.600 11 2.4 7.900l2.8-1.800.9-3.2 3.3.2z"/><path fill="none" stroke="#fff" stroke-width="2.400" d="M7.500 11.200l3 3 6-6"/></svg></div>';
 function FEE(i){var d=[20,50];try{d=JSON.parse(localStorage.getItem("mj_fee"))||d}catch(e){}return d[i?1:0]}
-var ST=["Submitted","In review","Interview","Offer","Rejected"];
+var ST=["Submitted","Under review","Processing","Shortlisted","Interview","Offer","Rejected"];
 var V=[["overview","Overview","M3 12l9-8 9 8M5 10v10h14V10"],["jobs","Find jobs","M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-5-5"],["apps","Applications","M6 3h9l4 4v14H6zM14 3v5h5"],["saved","Saved jobs","M6 3h12v18l-6-4-6 4z"],["profile","Profile","M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-4 4-6 8-6s8 2 8 6"]];
 var S={apps:[],saved:[],p:{},q:"",type:"",area:"",visa:false};
 try{var r=localStorage.getItem("wb2");if(r)Object.assign(S,JSON.parse(r))}catch(e){}
@@ -371,7 +371,7 @@ h+='<div class="hello"><h2>'+g+', '+esc((S.p.name||"there").split(" ")[0])+'</h2
 +'<div class="cols"><div class="box"><h3>Application pipeline</h3><div class="pipe">'+cnt.slice(0,4).map(function(c,i){return'<span style="width:'+(apps.length?c/tot*100:0)+'%;opacity:'+(.35+i*.22)+'"></span>'}).join("")+'</div><div class="lg">'+ST.map(function(s,i){return'<div><b>'+cnt[i]+'</b><small>'+s+'</small></div>'}).join("")+'</div></div>'
 +'<div class="box" style="text-align:center"><h3>Profile strength</h3><div class="ring" style="--p:'+pct(m)+'"><div>'+pct(m)+'%</div></div><a class="btn" href="#'+m+'-profile" style="text-decoration:none;display:inline-block">Complete profile</a></div></div>'
 +'<div class="cols"><div class="box"><h3>Recommended for you</h3>'+(rec.length?rec.map(jobCard).join(""):'<p class="empty">You have applied to every open role.</p>')+'</div>'
-+'<div class="box"><h3>Recent applications</h3>'+(apps.length?apps.slice(0,5).map(function(a){var j=find(a.id);return'<div class="job"><div>'+PUB+'<h4>'+esc(j.t)+'</h4><div class="co">'+esc(j.co)+'</div></div><span class="chip">'+a.status+'</span></div>'}).join(""):'<p class="empty">Nothing yet. <a href="#'+m+'-jobs">Find a job to apply for.</a></p>')+'</div></div>'+oppHtml(I)}
++'<div class="box"><h3>Recent applications</h3>'+(apps.length?apps.slice(0,5).map(function(a){var j=find(a.id);return'<div class="job"><div>'+PUB+'<h4>'+esc(j.t)+'</h4><div class="co">'+esc(j.co)+'</div></div><span><span class="chip">'+esc(a.status)+'</span>'+(a.msg?'<small style="display:block;margin-top:4px">'+esc(a.msg)+'</small>':'')+'</span></div>'}).join(""):'<p class="empty">Nothing yet. <a href="#'+m+'-jobs">Find a job to apply for.</a></p>')+'</div></div>'+oppHtml(I)}
 else if(R.v==="jobs"){
 var list=jobs.filter(function(j){return(!S.q||(j.t+j.co+j.loc+j.cat).toLowerCase().indexOf(S.q.toLowerCase())>-1)&&(!S.type||j.type===S.type)&&(!I||!S.visa||j.visa)&&(I||!S.area||j.area===S.area)});
 var areas=[];jobs.forEach(function(j){if(j.area&&areas.indexOf(j.area)<0)areas.push(j.area)});
@@ -379,7 +379,7 @@ h+='<div class="box"><div class="fl"><select id="type" aria-label="Job type"><op
 +(I?'<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="visa"'+(S.visa?" checked":"")+'>Visa sponsored only</label>':'<select id="area" aria-label="City"><option value="">All cities</option>'+areas.map(function(a){return'<option'+(S.area===a?" selected":"")+'>'+a+'</option>'}).join("")+'</select>')+'</div>'
 +(list.length?list.map(jobCard).join(""):'<p class="empty">No jobs match these filters. Clear one to see more roles.</p>')+'</div>'}
 else if(R.v==="apps"){
-h+='<div class="box tw">'+(apps.length?'<div class="tb h"><span>Role</span><span>Company</span><span>Applied</span><span>Status</span><span></span></div>'+apps.map(function(a){var j=find(a.id);return'<div class="tb"><b>'+esc(j.t)+'</b><span>'+esc(j.co)+'</span><span>'+a.at+'</span><span class="chip">'+a.status+'</span><button class="link" data-wd="'+a.id+'">Withdraw</button></div>'}).join(""):'<p class="empty">No applications yet. <a href="#'+m+'-jobs">Find a job to apply for.</a></p>')+'</div>'}
+h+='<div class="box tw">'+(apps.length?'<div class="tb h"><span>Role</span><span>Company</span><span>Applied</span><span>Status</span><span></span></div>'+apps.map(function(a){var j=find(a.id);return'<div class="tb"><b>'+esc(j.t)+'</b><span>'+esc(j.co)+'</span><span>'+a.at+'</span><span><span class="chip">'+esc(a.status)+'</span>'+(a.msg?'<small style="display:block;margin-top:4px">'+esc(a.msg)+'</small>':'')+'</span><button class="link" data-wd="'+a.id+'">Withdraw</button></div>'}).join(""):'<p class="empty">No applications yet. <a href="#'+m+'-jobs">Find a job to apply for.</a></p>')+'</div>'}
 else if(R.v==="saved"){
 h+='<div class="box">'+(saved.length?saved.map(function(i){return jobCard(find(i))}).join(""):'<p class="empty">Nothing saved. Select Save on any role to keep it here.</p>')+'</div>'}
 else{
