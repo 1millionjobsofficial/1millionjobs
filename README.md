@@ -14,11 +14,23 @@ Admin login uses ADMIN_EMAIL and ADMIN_PASSWORD from .env.
 
 Not included: password reset, agent commissions, CV builder/terms/privacy/refund pages.
 
-## Railway
-1. Push this folder's contents to a private GitHub repo (package.json at the top).
-2. Railway: New Project > Deploy from GitHub repo.
-3. Add a volume to the service, mount path /data.
-4. Variables: ADMIN_EMAIL, ADMIN_PASSWORD, PAYSTACK_SECRET_KEY, NODE_ENV=production. Do not set DEV_FAKE_PAY or PORT.
-5. Settings > Networking > Generate Domain, then redeploy.
-6. Custom domain: also set BASE_URL=https://yourdomain.
-7. Paystack webhook: https://yourdomain/api/paystack/webhook
+## Railway (three services, all from this repo, Root Directory left as the repo root)
+Build command for all three: `npm install`
+
+| Service | Start command |
+|---|---|
+| Backend | `npm start` |
+| Frontend | `node web/serve.js frontend` |
+| Admin | `node web/serve.js admin` |
+
+Backend variables: NODE_ENV=production, FRONTEND_URL, ADMIN_URL, ADMIN_EMAIL, ADMIN_PASSWORD,
+PAYSTACK_SECRET_KEY, PROXY_SECRET. Volume mounted at /data. BASE_URL only for a custom Backend domain.
+Do not set PORT or DEV_FAKE_PAY.
+
+Frontend and Admin variables: API_URL (Backend address), API_PROXY=1, PROXY_SECRET (same as Backend).
+
+API_PROXY=1 makes each site forward /api to the Backend, so the login cookie belongs to the site itself
+and works in Safari and on iPhones. Remove it only if the sites and the API share one custom domain
+(e.g. example.com and api.example.com).
+
+Paystack webhook: <Backend address>/api/paystack/webhook
