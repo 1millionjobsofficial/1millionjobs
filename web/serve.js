@@ -1,11 +1,14 @@
 // Runs the Frontend or Admin service: node web/serve.js frontend|admin
 const express = require('express'), path = require('node:path'), http = require('node:http'), https = require('node:https');
+const { pipeline } = require('node:stream');
 
 const site = process.argv[2];
 if (!['frontend', 'admin'].includes(site)) throw new Error('Use: node web/serve.js frontend|admin');
 const { API_URL, API_PROXY, PROXY_SECRET, PORT = 3000 } = process.env;
 if (!API_URL) throw new Error('Set API_URL to the address of the Backend service.');
-const api = new URL(/^https?:\/\//.test(API_URL) ? API_URL : 'https://' + API_URL).origin;
+let api;
+try { api = new URL(/^https?:\/\//.test(API_URL) ? API_URL : 'https://' + API_URL).origin; }
+catch { throw new Error('API_URL is not a valid web address: ' + API_URL); }
 const proxy = API_PROXY === '1';
 
 const app = express();
@@ -21,13 +24,14 @@ if (proxy) app.use(['/api', '/pay'], (req, res) => {
     headers['x-client-ip'] = req.headers['x-real-ip'] || req.headers['x-forwarded-for']?.split(',').pop().trim() || req.socket.remoteAddress;
   }
   const out = (url.protocol === 'https:' ? https : http).request(url, { method: req.method, headers }, r => {
-    res.writeHead(r.statusCode, r.headers); r.pipe(res);
+    res.writeHead(r.statusCode, r.headers); pipeline(r, res, () => {});
   });
   out.on('error', e => {
     console.error(e.message);
     if (res.headersSent) return res.destroy();
     res.status(502).json({ error: 'Cannot reach the server. Try again shortly.' });
   });
+  res.on('close', () => { if (!res.writableFinished) out.destroy(); }); // visitor left mid-request
   req.pipe(out);
 });
 else app.use('/api', (req, res) => res.status(404).json({ error: 'The API is at ' + api }));
