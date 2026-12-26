@@ -1,10 +1,31 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin – 2 Million Jobs</title>
 <style>
-body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#f4f6fa;color:#17233b}
-header{background:#102b52;color:#fff;padding:12px 16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}header b{margin-right:auto}
-main{padding:16px;max-width:900px;margin:auto}
-.card{background:#fff;border:1px solid #e5eaf2;border-radius:12px;padding:14px;margin-bottom:10px;overflow-wrap:anywhere}
-button,input,select,textarea,.btn{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid #cdd6e4;background:#fff;color:#17233b}
-form input,form select,form textarea{width:100%;box-sizing:border-box;margin-bottom:8px}
-.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+:root{--navy:#0f2747;--blue:#1d5fd1;--line:#e3e9f2;--ink:#17233b;--soft:#66738a}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.55 system-ui,sans-serif;background:#f3f5f9;color:var(--ink)}
+header{background:var(--navy);color:#fff;padding:12px max(16px,calc(50% - 470px));display:flex;gap:6px;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:5;box-shadow:0 2px 10px #0f274733}
+header b{margin-right:auto;font-size:18px}
+header button,header .btn{background:transparent;border-color:transparent;color:#dbe6f7}
+header button:hover,header .btn:hover{background:#ffffff1f}
+header button.on{background:#fff;color:var(--navy);font-weight:600}
+main{padding:20px 16px 48px;max-width:972px;margin:auto}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:16px}
+.stat{background:#fff;border:1px solid var(--line);border-top:4px solid var(--blue);border-radius:12px;padding:12px 14px;color:var(--soft);font-size:13px}
+.stat strong{display:block;font-size:26px;color:var(--ink)}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px;overflow-wrap:anywhere;box-shadow:0 1px 3px #0f27470d}
+.card h2{margin:12px 0 4px}
+button,input,select,textarea,.btn{font:inherit;padding:8px 14px;border-radius:9px;border:1px solid #cbd5e4;background:#fff;color:var(--ink)}
+button,.btn{cursor:pointer;text-decoration:none;display:inline-block}
+button:hover,.btn:hover{background:#eef3fb}
+form button{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+form button:hover{background:#174ca8}
+button.danger{color:#b42318;border-color:#f1c4bf}
+button.danger:hover{background:#fdeceb}
+:focus-visible{outline:3px solid #7aa7f0;outline-offset:1px}
+input[type=checkbox]{width:18px;height:18px;vertical-align:middle;accent-color:var(--blue)}
+input[type=search],form input:not([type=checkbox]),form select,form textarea{width:100%;margin-bottom:10px}
+input[type=search]{margin:0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.badge{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700;background:#e8eefb;color:#1d4a9e;margin-right:6px}
+.badge.good{background:#e2f5e9;color:#146c37}.badge.bad{background:#fdeceb;color:#b42318}.badge.warn{background:#fff1d6;color:#8a5300}
 </style></head><body><header id="bar"></header><main id="main"></main><script src="config.js"></script><script src="admin.js"></script></body></html>
