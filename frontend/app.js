@@ -1,10 +1,11 @@
 // Connects the page to the server
 (function () {
+  const API = window.API_URL || '';
   async function api(url, method, body) {
     const form = body instanceof FormData;
-    const r = await fetch(url, { method, body: form ? body : body && JSON.stringify(body), headers: body && !form ? { 'Content-Type': 'application/json' } : {} });
+    const r = await fetch(API + url, { method, credentials: 'include', body: form ? body : body && JSON.stringify(body), headers: body && !form ? { 'Content-Type': 'application/json' } : {} });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || 'Request failed');
+    if (!r.ok) throw new Error(j.error || 'Request failed (error ' + r.status + ' from ' + url + ')');
     return j;
   }
   let logged = false, timer;
