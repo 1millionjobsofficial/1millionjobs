@@ -413,6 +413,11 @@ for (const [col, type] of [['category', "TEXT DEFAULT ''"], ['oldprice', 'REAL']
   if (!has('products', col)) db.exec(`ALTER TABLE products ADD COLUMN ${col} ${type}`);
 if (!has('orders', 'note')) db.exec("ALTER TABLE orders ADD COLUMN note TEXT DEFAULT ''");
 if (!has('products', 'unit')) db.exec("ALTER TABLE products ADD COLUMN unit TEXT DEFAULT ''");
+db.exec(`CREATE TABLE IF NOT EXISTS towns(id INTEGER PRIMARY KEY, name TEXT UNIQUE, fee REAL);
+CREATE TABLE IF NOT EXISTS reviews(id INTEGER PRIMARY KEY, product_id INTEGER, user_id INTEGER, name TEXT, rating INTEGER, body TEXT, approved INTEGER DEFAULT 0,
+  created TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(product_id, user_id));`);
+for (const [col, type] of [['town', "TEXT DEFAULT ''"], ['fee', 'REAL DEFAULT 0'], ['lines', "TEXT DEFAULT '[]'"]])
+  if (!has('orders', col)) db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${type}`);
 // The shop is general. Hide (not delete) the flooring samples an earlier version added; "Show" in the admin brings one back.
 if (!get("SELECT 1 FROM settings WHERE k='samplesHidden'")) {
   for (const [name, price] of [['Epoxy Flooring', 350], ['Self-Leveling Epoxy', 400], ['Roller Epoxy', 300], ['Tiles (Normal)', 120], ['Wooden Flooring', 180], ['SPS Tiles', 150]])
