@@ -12,7 +12,7 @@ Back up backend/data.db and backend/uploads/ (they hold personal data).
 Folders: frontend/ (website), backend/ (API, database, CVs), admin/ (dashboard at /admin).
 Admin login uses ADMIN_EMAIL and ADMIN_PASSWORD from .env.
 
-Not included: password reset, agent commissions, CV builder/terms/privacy/refund pages.
+Not included: password reset, agent commissions, CV builder.
 
 ## Railway (three services, all from this repo, Root Directory left as the repo root)
 Build command for all three: `npm install`
