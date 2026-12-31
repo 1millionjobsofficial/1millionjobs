@@ -40,11 +40,12 @@ if (!all('PRAGMA table_info(apps)').some(c => c.name === 'shown')) {
   db.exec('ALTER TABLE apps ADD COLUMN shown INTEGER DEFAULT 0'); // unpaid but visible to the applicant
   if (!PSK) db.exec('UPDATE apps SET shown=1');
 }
-// GH₵250 on job approval: only for applications sent after applicants were asked to agree to it
-const DUE = 250;
+// Fee on job approval: only for applications sent after applicants were asked to agree to it
 for (const col of ['agreed', 'due_paid'])
   if (!all('PRAGMA table_info(apps)').some(c => c.name === col)) db.exec(`ALTER TABLE apps ADD COLUMN ${col} INTEGER DEFAULT 0`);
-const DEFAULTS = { payLater: false, banner: '', maintenance: false, maintenanceText: 'We are updating the site. Please come back soon.', signups: true, applications: true, feeLocal: FEES[0], feeIntl: FEES[1], whatsapp: '233539071126' };
+if (!all('PRAGMA table_info(apps)').some(c => c.name === 'due_amount')) // earlier applicants agreed to GH₵250
+  db.exec('ALTER TABLE apps ADD COLUMN due_amount REAL DEFAULT 0; UPDATE apps SET due_amount=250 WHERE agreed=1');
+const DEFAULTS = { approveLocal: 250, approveIntl: 250, payLater: false, banner: '', maintenance: false, maintenanceText: 'We are updating the site. Please come back soon.', signups: true, applications: true, feeLocal: FEES[0], feeIntl: FEES[1], whatsapp: '233539071126' };
 const settings = () => ({ ...DEFAULTS, ...JSON.parse(get("SELECT v FROM settings WHERE k='site'")?.v || '{}') });
 
 // Seed once with the jobs already written in the page
@@ -95,9 +96,10 @@ async function paystack(url, body) {
 async function verify(ref) {
   if (String(ref).startsWith('due-')) {
     const id = Number(String(ref).split('-')[1]);
-    if (!get('SELECT 1 FROM apps WHERE id=?', id)) return false;
+    const due = get('SELECT due_amount FROM apps WHERE id=?', id);
+    if (!due) return false;
     const t = await paystack('/transaction/verify/' + encodeURIComponent(ref));
-    if (t.status !== 'success' || t.currency !== 'GHS' || t.amount < DUE * 100) return false;
+    if (t.status !== 'success' || t.currency !== 'GHS' || t.amount < Math.round(due.due_amount * 100)) return false;
     run('UPDATE apps SET due_paid=1 WHERE id=?', id); return true;
   }
   if (String(ref).startsWith('shop-')) {
@@ -199,7 +201,7 @@ app.get('/api/jobs', (req, res) => {
 app.get('/api/me', auth, (req, res) => {
   const data = JSON.parse(get('SELECT data FROM users WHERE id=?', req.uid).data);
   const apps = all('SELECT * FROM apps WHERE user_id=? AND (paid=1 OR shown=1) AND withdrawn=0 ORDER BY id DESC', req.uid)
-    .map(a => ({ key: String(a.id), id: a.job_id, status: a.status, msg: a.msg, due: a.agreed && a.status === 'Offer' ? (a.due_paid ? 'paid' : 'due') : '', cv: a.cv_name,
+    .map(a => ({ key: String(a.id), id: a.job_id, status: a.status, msg: a.msg, dueAmount: a.due_amount, due: a.agreed && a.status === 'Offer' ? (a.due_paid ? 'paid' : 'due') : '', cv: a.cv_name,
       at: new Date(a.created + 'Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) }));
   res.json({ saved: data.saved || [], p: data.p || {}, apps });
 });
@@ -227,11 +229,12 @@ app.post('/api/apply', auth, upload.single('cv'), async (req, res) => {
   if (!PSK && !fake && !site.payLater) return fail(503, 'Payments are not set up yet.');
   let a = get('SELECT * FROM apps WHERE user_id=? AND job_id=? AND (withdrawn=0 OR paid=1)', req.uid, jobId);
   if (a?.paid) return fail(409, a.withdrawn ? 'You withdrew this application. Contact support.' : 'You already applied.');
-  const fee = jobId[0] === 'i' ? site.feeIntl : site.feeLocal;
+  const fee = j.appFee || (jobId[0] === 'i' ? site.feeIntl : site.feeLocal);
   const vals = [JSON.stringify({ name, email, phone, address, gender, note, extra }), req.file.filename, req.file.originalname, fee];
   if (a) { run('UPDATE apps SET form=?, cv_file=?, cv_name=?, fee=? WHERE id=?', ...vals, a.id); fs.rmSync(path.join(UP, a.cv_file), { force: true }); }
   else a = { id: run('INSERT INTO apps(form,cv_file,cv_name,fee,user_id,job_id) VALUES(?,?,?,?,?,?)', ...vals, req.uid, jobId).lastInsertRowid };
-  run('UPDATE apps SET agreed=1 WHERE id=?', a.id);
+  const approval = jobId[0] === 'i' ? site.approveIntl : site.approveLocal; // fixed at the amount shown when applying
+  run('UPDATE apps SET agreed=?, due_amount=? WHERE id=?', approval > 0 ? 1 : 0, approval, a.id);
   if (!PSK && !fake) { run('UPDATE apps SET shown=1 WHERE id=?', a.id); return res.json({ url: null, unpaid: true }); }
   if (!PSK) { run('UPDATE apps SET paid=1 WHERE id=?', a.id); return res.json({ url: null }); }
   const reference = 'mj-' + a.id + '-' + crypto.randomBytes(6).toString('hex');
@@ -287,7 +290,7 @@ app.get('/api/admin/overview', (req, res) => res.json({
   users: get('SELECT COUNT(*) n FROM users').n,
   revenue: req.staff ? null : get('SELECT COALESCE(SUM(fee),0) n FROM apps WHERE paid=1').n,
   jobs: all('SELECT body FROM jobs').map(r => JSON.parse(r.body)),
-  apps: all('SELECT id, job_id, form, fee, status, withdrawn, created, paid, note AS adminNote, msg, seen, agreed, due_paid, cv_name FROM apps ORDER BY id DESC')
+  apps: all('SELECT id, job_id, form, fee, status, withdrawn, created, paid, note AS adminNote, msg, seen, agreed, due_paid, due_amount, cv_name FROM apps ORDER BY id DESC')
     .map(({ form, ...a }) => ({ ...a, ...JSON.parse(form), job: job(a.job_id)?.t || a.job_id }))
 }));
 app.get('/api/admin/applications/:id/cv', (req, res) => {
@@ -315,6 +318,7 @@ app.patch('/api/admin/applications/:id', (req, res) => {
 app.put('/api/admin/jobs/:id', (req, res) => {
   const id = req.params.id;
   if (!/^[il][\w]{1,20}$/.test(id)) return res.status(400).json({ error: 'Id must start with i or l' });
+  if ('appFee' in req.body && !(Number.isInteger(req.body.appFee) && req.body.appFee >= 1 && req.body.appFee <= 100000)) return res.status(400).json({ error: 'Enter the application fee as a whole number of at least 1.' });
   delete req.body.image; // pictures are set only by the upload route
   const j = { pub: new Date().toISOString().slice(0, 10), ...job(id), ...req.body, id };
   if (['t', 'co', 'loc', 'cat', 'type', 'pay', 'd'].some(k => typeof j[k] !== 'string' || !j[k].trim())) return res.status(400).json({ error: 'Fill in all job fields.' });
@@ -328,7 +332,7 @@ app.put('/api/admin/settings', (req, res) => {
   for (const k in DEFAULTS) {
     if (!(k in req.body)) continue;
     const v = req.body[k], type = typeof DEFAULTS[k];
-    if (type === 'number' && !(Number.isInteger(v) && v >= 1 && v <= 100000)) return res.status(400).json({ error: 'Fees must be whole numbers of at least 1.' });
+    if (type === 'number' && !(Number.isInteger(v) && v >= (k.startsWith('approve') ? 0 : 1) && v <= 100000)) return res.status(400).json({ error: 'Enter fees as whole numbers.' });
     if (typeof v !== type || String(v).length > 500) return res.status(400).json({ error: 'Invalid value for ' + k });
     next[k] = v;
   }
@@ -355,7 +359,7 @@ function removeApps(where, value) {
 }
 app.delete('/api/admin/users/:id', (req, res) => {
   const id = Number(req.params.id);
-  run('DELETE FROM orders WHERE user_id=?', id); removeApps('user_id=?', id); run('DELETE FROM sessions WHERE user_id=?', id); run('DELETE FROM users WHERE id=?', id);
+  run('DELETE FROM reviews WHERE user_id=?', id); run('DELETE FROM orders WHERE user_id=?', id); removeApps('user_id=?', id); run('DELETE FROM sessions WHERE user_id=?', id); run('DELETE FROM users WHERE id=?', id);
   res.json({ ok: true });
 });
 app.delete('/api/admin/applications/:id', (req, res) => { removeApps('id=?', Number(req.params.id)); res.json({ ok: true }); });
@@ -409,16 +413,12 @@ for (const [col, type] of [['category', "TEXT DEFAULT ''"], ['oldprice', 'REAL']
   if (!has('products', col)) db.exec(`ALTER TABLE products ADD COLUMN ${col} ${type}`);
 if (!has('orders', 'note')) db.exec("ALTER TABLE orders ADD COLUMN note TEXT DEFAULT ''");
 if (!has('products', 'unit')) db.exec("ALTER TABLE products ADD COLUMN unit TEXT DEFAULT ''");
-// Starting catalogue, added once to an empty shop. Edit or delete these in the admin.
-if (!get('SELECT 1 FROM products') && !get("SELECT 1 FROM settings WHERE k='shopSeeded'")) {
-  [['Epoxy Flooring', 350, 'Epoxy'], ['Self-Leveling Epoxy', 400, 'Epoxy'], ['Roller Epoxy', 300, 'Epoxy'], ['Tiles (Normal)', 120, 'Tiles'], ['Wooden Flooring', 180, 'Wood'], ['SPS Tiles', 150, 'Tiles']]
-    .map((p, i) => [...p, i + 1]).reverse().forEach(([name, price, category, n]) => {
-      const image = crypto.randomUUID() + '.jpg';
-      fs.copyFileSync(path.join(__dirname, `../frontend/shop-p${n}.jpg`), path.join(UP, image));
-      run("INSERT INTO products(name,info,price,category,unit,image) VALUES(?,'',?,?,'m²',?)", name, price, category, image);
-    });
+// The shop is general. Hide (not delete) the flooring samples an earlier version added; "Show" in the admin brings one back.
+if (!get("SELECT 1 FROM settings WHERE k='samplesHidden'")) {
+  for (const [name, price] of [['Epoxy Flooring', 350], ['Self-Leveling Epoxy', 400], ['Roller Epoxy', 300], ['Tiles (Normal)', 120], ['Wooden Flooring', 180], ['SPS Tiles', 150]])
+    run("UPDATE products SET active=0 WHERE name=? AND price=? AND unit='m²' AND info=''", name, price);
+  run("INSERT INTO settings VALUES('samplesHidden','1')");
 }
-run("INSERT OR IGNORE INTO settings VALUES('shopSeeded','1')");
 const picture = multer({ storage: multer.diskStorage({ destination: UP, filename: (q, f, cb) => cb(null, crypto.randomUUID() + path.extname(f.originalname).toLowerCase()) }),
   limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 10 }, fileFilter: (q, f, cb) => cb(null, /\.(jpe?g|png|webp)$/i.test(f.originalname)) });
 app.get('/api/shop', (req, res) => res.json(all('SELECT id, name, info, price, unit, category, oldprice, soldout, image IS NOT NULL AS hasImage FROM products WHERE active=1 ORDER BY id DESC')));
@@ -426,7 +426,7 @@ app.get('/api/shop/image/:id', (req, res) => {
   const p = get('SELECT image FROM products WHERE id=?', req.params.id);
   p?.image ? res.sendFile(path.resolve(UP, p.image)) : res.sendStatus(404);
 });
-app.get('/api/shop/orders', auth, (req, res) => res.json(all('SELECT id, item, qty, total, paid, status, note, created FROM orders WHERE user_id=? ORDER BY id DESC', req.uid)));
+app.get('/api/shop/orders', auth, (req, res) => res.json(all('SELECT id, item, qty, total, paid, status, note, created, name, phone, address, town, fee, lines FROM orders WHERE user_id=? ORDER BY id DESC', req.uid)));
 app.post('/api/shop/orders/:id/cancel', auth, (req, res) => {
   const done = run("UPDATE orders SET status='Cancelled' WHERE id=? AND user_id=? AND status='New' AND paid=0", req.params.id, req.uid);
   done.changes ? res.json({ ok: true }) : res.status(400).json({ error: 'This order can no longer be cancelled. Please contact us.' });
@@ -444,8 +444,14 @@ app.post('/api/shop/order', auth, async (req, res) => {
   }
   if (!name || !phone || !address || !/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'Fill in every field.' });
   const item = lines.map(l => `${l.n} × ${l.p.name}${l.p.unit ? ' (per ' + l.p.unit + ')' : ''}`).join(', '), qty = lines.reduce((t, l) => t + l.n, 0);
-  const total = Math.round(lines.reduce((t, l) => t + l.p.price * l.n, 0) * 100) / 100;
+  let town = null;
+  if (get('SELECT 1 FROM towns')) {
+    town = get('SELECT * FROM towns WHERE id=?', Number(req.body.town));
+    if (!town) return res.status(400).json({ error: 'Choose your delivery town.' });
+  }
+  const total = Math.round((lines.reduce((t, l) => t + l.p.price * l.n, 0) + (town?.fee || 0)) * 100) / 100;
   const id = run('INSERT INTO orders(user_id,item,qty,total,name,phone,email,address) VALUES(?,?,?,?,?,?,?,?)', req.uid, item, qty, total, name, phone, email, address).lastInsertRowid;
+  run('UPDATE orders SET town=?, fee=?, lines=? WHERE id=?', town?.name || '', town?.fee || 0, JSON.stringify(lines.map(l => ({ id: l.p.id, name: l.p.name, qty: l.n, price: l.p.price }))), id);
   if (!PSK) return res.json({ url: null });
   const reference = 'shop-' + id + '-' + crypto.randomBytes(6).toString('hex');
   run('UPDATE orders SET ref=? WHERE id=?', reference, id);
@@ -472,7 +478,7 @@ app.patch('/api/admin/products/:id', (req, res) => {
 app.delete('/api/admin/products/:id', (req, res) => {
   const p = get('SELECT image FROM products WHERE id=?', req.params.id);
   if (p?.image) fs.rmSync(path.join(UP, p.image), { force: true });
-  run('DELETE FROM products WHERE id=?', req.params.id); res.json({ ok: true });
+  run('DELETE FROM reviews WHERE product_id=?', req.params.id); run('DELETE FROM products WHERE id=?', req.params.id); res.json({ ok: true });
 });
 app.patch('/api/admin/orders/:id', (req, res) => {
   const { status, paid, note } = req.body;
@@ -501,13 +507,58 @@ app.post('/api/admin/jobs/:id/image', picture.single('image'), (req, res) => {
 app.delete('/api/admin/jobs/:id/image', (req, res) => { if (job(req.params.id)) setJobImage(req.params.id); res.json({ ok: true }); });
 
 app.post('/api/applications/:job/pay-fee', auth, async (req, res) => {
-  const a = get("SELECT id, form FROM apps WHERE user_id=? AND job_id=? AND withdrawn=0 AND agreed=1 AND due_paid=0 AND status='Offer' ORDER BY id DESC", req.uid, req.params.job);
+  const a = get("SELECT id, form, due_amount FROM apps WHERE user_id=? AND job_id=? AND withdrawn=0 AND agreed=1 AND due_paid=0 AND status='Offer' ORDER BY id DESC", req.uid, req.params.job);
   if (!a) return res.status(400).json({ error: 'There is nothing to pay on this application.' });
   if (!PSK) return res.status(503).json({ error: 'Online payment is not ready. Please contact us to pay.' });
   const reference = 'due-' + a.id + '-' + crypto.randomBytes(6).toString('hex');
-  try { res.json({ url: (await paystack('/transaction/initialize', { email: JSON.parse(a.form).email, amount: DUE * 100, currency: 'GHS', reference, callback_url: BASE_URL + '/pay/callback' })).authorization_url }); }
+  try { res.json({ url: (await paystack('/transaction/initialize', { email: JSON.parse(a.form).email, amount: Math.round(a.due_amount * 100), currency: 'GHS', reference, callback_url: BASE_URL + '/pay/callback' })).authorization_url }); }
   catch (e) { console.error(e); res.status(502).json({ error: 'Could not start the payment. Please try again.' }); }
 });
+
+// Visitor statistics (days are in UTC, which is Ghana time)
+db.exec('CREATE TABLE IF NOT EXISTS visits(day TEXT, visitor TEXT, views INTEGER DEFAULT 1, PRIMARY KEY(day, visitor))');
+const dayAgo = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+app.post('/api/visit', (req, res) => {
+  const id = String(req.body.id || ''), bot = /bot|crawl|spider|preview/i.test(req.get('user-agent') || '');
+  if (/^[a-z0-9]{8,40}$/.test(id) && !bot) run('INSERT INTO visits(day, visitor) VALUES(?,?) ON CONFLICT(day, visitor) DO UPDATE SET views=views+1', dayAgo(0), id);
+  res.sendStatus(204);
+});
+app.get('/api/admin/visits', (req, res) => {
+  const rows = new Map(all('SELECT day, COUNT(*) visitors, SUM(views) views FROM visits WHERE day>=? GROUP BY day', dayAgo(29)).map(r => [r.day, r]));
+  res.json({
+    history: all('SELECT day, COUNT(*) visitors, SUM(views) views FROM visits GROUP BY day ORDER BY day DESC'),
+    days: Array.from({ length: 30 }, (_, i) => rows.get(dayAgo(i)) || { day: dayAgo(i), visitors: 0, views: 0 }),
+    month: get('SELECT COUNT(DISTINCT visitor) n FROM visits WHERE day>=?', dayAgo(29)).n,
+    week: get('SELECT COUNT(DISTINCT visitor) n FROM visits WHERE day>=?', dayAgo(6)).n,
+  });
+});
+
+// Delivery towns, reviews and sales reports
+app.get('/api/shop/extras', (req, res) => res.json({
+  towns: all('SELECT id, name, fee FROM towns ORDER BY name'),
+  reviews: all('SELECT product_id, name, rating, body FROM reviews WHERE approved=1 ORDER BY id DESC'),
+}));
+app.post('/api/shop/review', auth, (req, res) => {
+  const product = Number(req.body.product), rating = Number(req.body.rating), body = String(req.body.body || '').trim().slice(0, 500);
+  const order = all("SELECT name, lines FROM orders WHERE user_id=? AND status='Delivered'", req.uid).find(o => JSON.parse(o.lines).some(l => l.id === product));
+  if (!order) return res.status(403).json({ error: 'You can review an item after it has been delivered to you.' });
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) return res.status(400).json({ error: 'Choose 1 to 5 stars.' });
+  run('INSERT INTO reviews(product_id,user_id,name,rating,body) VALUES(?,?,?,?,?) ON CONFLICT(product_id,user_id) DO UPDATE SET rating=excluded.rating, body=excluded.body, approved=0',
+    product, req.uid, order.name.split(' ')[0].slice(0, 30), rating, body);
+  res.json({ ok: true });
+});
+app.get('/api/admin/extras', (req, res) => res.json({
+  towns: all('SELECT id, name, fee FROM towns ORDER BY name'),
+  reviews: all('SELECT r.id, r.name, r.rating, r.body, r.approved, p.name AS product FROM reviews r LEFT JOIN products p ON p.id=r.product_id ORDER BY r.approved, r.id DESC'),
+}));
+app.post('/api/admin/towns', (req, res) => {
+  const name = String(req.body.name || '').trim().slice(0, 60), fee = Number(req.body.fee);
+  if (!name || !(fee >= 0 && fee <= 100000) || req.body.fee === '') return res.status(400).json({ error: 'Enter a town and its delivery fee.' });
+  run('INSERT INTO towns(name,fee) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET fee=excluded.fee', name, fee); res.json({ ok: true });
+});
+app.delete('/api/admin/towns/:id', (req, res) => { run('DELETE FROM towns WHERE id=?', req.params.id); res.json({ ok: true }); });
+app.patch('/api/admin/reviews/:id', (req, res) => { run('UPDATE reviews SET approved=? WHERE id=?', req.body.approved ? 1 : 0, req.params.id); res.json({ ok: true }); });
+app.delete('/api/admin/reviews/:id', (req, res) => { run('DELETE FROM reviews WHERE id=?', req.params.id); res.json({ ok: true }); });
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'No such API endpoint.' }));
 // Serve the pages from here only when they have no service of their own (local development)

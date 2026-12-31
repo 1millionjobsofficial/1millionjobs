@@ -30,15 +30,57 @@
       catch (x) { error.textContent = x.message; }
     };
   }
+  // "My Orders" is its own screen at #orders
+  let notice = new URLSearchParams(location.search).get('paid') === '1' ? 'Payment received. Thank you, your order is in.' : new URLSearchParams(location.search).get('paid') === '0' ? 'The payment was not confirmed. Your order is listed below as not paid.' : '';
+  function screen() {
+    const orders = location.hash === '#orders';
+    if (!orders && document.body.classList.contains('orders-view')) notice = '';
+    document.body.classList.toggle('orders-view', orders);
+    if (orders) scrollTo(0, 0);
+  }
+  addEventListener('hashchange', screen); screen();
+  // Delivery towns, reviews and receipts
+  let extras = { towns: [], reviews: [] };
+  const loadExtras = async () => { extras = await api('/api/shop/extras').catch(() => extras); };
+  const stars = n => '★'.repeat(Math.round(n)) + '☆'.repeat(5 - Math.round(n));
+  const rating = p => {
+    const list = extras.reviews.filter(r => r.product_id === p.id);
+    return list.length ? [node('span', { className: 'sh-stars', textContent: `${stars(list.reduce((t, r) => t + r.rating, 0) / list.length)} (${list.length})` })] : [];
+  };
+  function receipt(o) {
+    const lines = JSON.parse(o.lines || '[]');
+    const row = (a, b) => node('div', { className: 'sh-row' }, node('span', { textContent: a }), node('span', { textContent: b }));
+    const d = modal(node('h3', { textContent: '2 Million Jobs – Receipt' }), node('p', { textContent: `Order #${o.id} · ${o.created.slice(0, 10)}\n${o.name} · ${o.phone}\n${o.address}${o.town ? ', ' + o.town : ''}` }),
+      ...(lines.length ? lines.map(l => row(`${l.qty} × ${l.name}`, money(l.qty * l.price))) : [row(o.item, '')]),
+      ...(o.fee ? [row('Delivery', money(o.fee))] : []), node('strong', {}, row('Total', money(o.total))),
+      node('p', { textContent: `${o.paid ? 'PAID' : 'NOT PAID'} · ${o.status === 'New' ? 'Received' : o.status}\n2millionjobsofficial@gmail.com · 053 907 1126` }),
+      node('div', { className: 'sh-row sh-noprint' }, btn('Close', () => d.close(), 'sh-plain'), btn('Print or save as PDF', () => print())));
+    d.classList.add('receipt');
+  }
+  function review(line) {
+    const stars5 = node('select', { id: 'r-stars' }, ...[5, 4, 3, 2, 1].map(n => node('option', { value: n, textContent: stars(n) })));
+    const text = node('textarea', { id: 'r-text', rows: 4, maxLength: 500 }), error = node('p', { role: 'alert' });
+    const form = node('form', {}, node('h3', { textContent: 'Review ' + line.name }), node('label', { htmlFor: 'r-stars', textContent: 'Rating' }), stars5,
+      node('label', { htmlFor: 'r-text', textContent: 'Your comment (shown with your first name)' }), text, error,
+      node('div', { className: 'sh-row' }, btn('Cancel', () => d.close(), 'sh-plain'), node('button', { className: 'sh-buy', textContent: 'Send review' })));
+    const d = modal(form);
+    form.onsubmit = async e => {
+      e.preventDefault();
+      try { await api('/api/shop/review', 'POST', { product: line.id, rating: Number(stars5.value), body: text.value }); d.close(); toast('Thank you. Your review will appear once approved.'); }
+      catch (x) { error.textContent = x.message; }
+    };
+  }
   // Order tracking
   function drawOrders(track, orders) {
     const steps = ['New', 'Processing', 'On the way', 'Delivered'], label = s => s === 'New' ? 'Received' : s;
-    if (!logged) return track.replaceChildren(node('h3', { textContent: 'Track your orders' }), btn('Log in to see your orders', login));
-    track.replaceChildren(node('h3', { textContent: 'Track your orders' }), ...(orders.length ? orders.map(o => node('div', { className: 'sh-order' },
+    const top = [node('h3', { textContent: 'My Orders' }), node('p', {}, node('a', { href: '#products', textContent: '← Continue shopping' })), ...(notice && logged ? [node('p', { className: 'sh-success', role: 'status', textContent: notice })] : [])];
+    if (!logged) return track.replaceChildren(...top, btn('Log in to see your orders', login));
+    track.replaceChildren(...top, ...(orders.length ? orders.map(o => node('div', { className: 'sh-order' },
       node('div', { className: 'sh-row' }, node('strong', { textContent: `Order #${o.id} · ${o.created.slice(0, 10)}` }), node('span', { textContent: `${money(o.total)} · ${o.paid ? 'Paid' : 'Not paid'}` })),
       node('div', { textContent: o.item.includes('×') ? o.item : `${o.qty} × ${o.item}` }),
       node('ol', { className: 'sh-track' }, ...(o.status === 'Cancelled' ? [node('li', { textContent: 'Cancelled' })] : steps.map((s, i) => node('li', { className: i <= steps.indexOf(o.status) ? 'done' : '', textContent: label(s) })))),
       ...(o.note ? [node('p', { className: 'sh-status', textContent: 'Message from us: ' + o.note })] : []),
+      node('div', { className: 'sh-row' }, btn('Receipt', () => receipt(o), 'sh-plain'), ...(o.status === 'Delivered' ? JSON.parse(o.lines || '[]').map(l => btn('Review ' + l.name, () => review(l), 'sh-plain')) : [])),
       ...(o.status === 'New' && !o.paid ? [btn('Cancel order', async () => {
         if (!confirm('Cancel this order?')) return;
         try { await api(`/api/shop/orders/${o.id}/cancel`, 'POST'); } catch (x) { toast(x.message); }
@@ -75,7 +117,8 @@
   const addButton = p => p.soldout ? node('button', { className: 'sh-buy', textContent: 'Sold out', disabled: true }) : btn('Add to cart', () => add(p));
   function view(p) {
     const d = modal(picture(p), node('div', { className: 'sh-detail' }, ...(p.category ? [node('span', { className: 'sh-kicker', textContent: p.category })] : []),
-      node('h3', { textContent: p.name }), price(p), node('p', { textContent: p.info }), addButton(p), btn('Close', () => d.close(), 'sh-plain')));
+      node('h3', { textContent: p.name }), price(p), ...rating(p), node('p', { textContent: p.info }), addButton(p), btn('Close', () => d.close(), 'sh-plain'),
+      ...extras.reviews.filter(r => r.product_id === p.id).slice(0, 5).map(r => node('p', { textContent: `${stars(r.rating)} ${r.name}${r.body ? ': ' + r.body : ''}` }))));
     d.classList.add('wide');
   }
   function openCart(items) {
@@ -99,14 +142,18 @@
       const inputs = {}, fields = [['name', 'Your name', 'text'], ['phone', 'Phone number', 'tel'], ['email', 'Email', 'email'], ['address', 'Delivery address', 'text']];
       const rows = fields.flatMap(([k, label, type]) => { inputs[k] = node('input', { id: 'sh-' + k, type, required: true }); return [node('label', { htmlFor: 'sh-' + k, textContent: label }), inputs[k]]; });
       const error = node('p', { role: 'alert' }), ok = node('button', { className: 'sh-buy', textContent: 'Place order' });
-      const form = node('form', {}, node('h3', { textContent: 'Delivery details' }), ...rows, error, node('div', { className: 'sh-row' }, btn('Back to cart', draw, 'sh-plain'), ok));
+      const town = node('select', { id: 'sh-town', required: true }, node('option', { value: '', textContent: 'Choose your town' }), ...extras.towns.map(t => node('option', { value: t.id, textContent: `${t.name} (delivery ${money(t.fee)})` })));
+      const goods = items.reduce((t, p) => t + p.price * (cart[p.id] || 0), 0), sum = node('strong', { textContent: 'Total ' + money(goods) });
+      town.onchange = () => { sum.textContent = 'Total ' + money(goods + (extras.towns.find(t => t.id == town.value)?.fee || 0)); };
+      if (extras.towns.length) rows.push(node('label', { htmlFor: 'sh-town', textContent: 'Delivery town' }), town);
+      const form = node('form', {}, node('h3', { textContent: 'Delivery details' }), ...rows, node('p', {}, sum), error, node('div', { className: 'sh-row' }, btn('Back to cart', draw, 'sh-plain'), ok));
       form.onsubmit = async e => {
         e.preventDefault(); e.stopPropagation(); ok.disabled = true;
         try {
-          const r = await api('/api/shop/order', 'POST', { items: Object.entries(cart).map(([id, qty]) => ({ id: Number(id), qty })), ...Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value])) });
+          const r = await api('/api/shop/order', 'POST', { town: Number(town.value), items: Object.entries(cart).map(([id, qty]) => ({ id: Number(id), qty })), ...Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value])) });
           for (const id in cart) delete cart[id]; keep('mj_cart', cart);
           if (r.url) return location.assign(r.url);
-          d.close(); toast('Order received. We will contact you.'); redraw();
+          d.close(); notice = 'Order placed successfully. We will contact you.'; location.hash = 'orders'; redraw();
         } catch (x) { error.textContent = x.message; ok.disabled = false; }
       };
       body.replaceChildren(form);
@@ -119,7 +166,7 @@
     const box = node('div', { id: 'mj-shop' });
     page.replaceChildren(box);
     try {
-      const [items, orders] = await Promise.all([api('/api/shop'), logged ? api('/api/shop/orders') : []]);
+      const [items, orders] = await Promise.all([api('/api/shop'), logged ? api('/api/shop/orders') : [], loadExtras()]);
       cartButton.onclick = () => openCart(items);
       const grid = node('div', { className: 'sh-grid' }), tabs = node('nav', { className: 'sh-tabs' }), found = node('span', { className: 'sh-count' });
       const search = node('input', { type: 'search', placeholder: 'Search the shop', ariaLabel: 'Search the shop', value: term });
@@ -139,7 +186,7 @@
           return node('article', { className: 'sh-card' },
             node('div', { className: 'sh-media' }, picture(p, () => view(p)), heart, ...(p.soldout ? [node('span', { className: 'sh-tag', textContent: 'Sold out' })] : p.oldprice > p.price ? [node('span', { className: 'sh-tag sale', textContent: 'Sale' })] : [])),
             ...(p.category ? [node('span', { className: 'sh-kicker', textContent: p.category })] : []),
-            node('h3', { textContent: p.name }), price(p), addButton(p));
+            node('h3', { textContent: p.name }), ...rating(p), price(p), addButton(p));
         }));
         if (!list.length) grid.append(node('div', { className: 'sh-empty', textContent: items.length ? 'Nothing here yet.' : 'New products are on the way. Check back soon.' }));
       };
@@ -158,7 +205,6 @@
     if (s.maintenance) return document.body.replaceChildren(node('p', { className: 'sh-closed', textContent: s.maintenanceText }));
     if (s.banner) document.body.prepend(node('div', { className: 'sh-banner', textContent: s.banner }));
     await shop();
-    if (new URLSearchParams(location.search).get('paid') === '1') toast('Payment received. Thank you.');
-    if (location.hash === '#orders') document.querySelector('#orders')?.scrollIntoView();
+    screen();
   })();
 })();

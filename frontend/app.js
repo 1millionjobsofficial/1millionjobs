@@ -25,7 +25,8 @@
   async function sync() {
     const d = await api('/api/jobs');
     JOBS = d.jobs; FEE = i => d.fees[i ? 1 : 0];
-    control(d.site || {});
+    window.SITE = d.site || {};
+    control(window.SITE);
     try {
       Object.assign(S, await api('/api/me'));
       logged = true; localStorage.setItem('mj_session', 'server');
@@ -42,6 +43,10 @@
     try { location.assign((await api(`/api/applications/${encodeURIComponent(b.dataset.due)}/pay-fee`, 'POST')).url); }
     catch (x) { toast(x.message); b.disabled = false; }
   }, true);
+
+  // Match the phone's top bar to the screen being shown
+  const tint = () => document.querySelector('meta[name="theme-color"]')?.setAttribute('content', ['', '#', '#home'].includes(location.hash) ? '#f4f6fa' : '#122f5a');
+  addEventListener('hashchange', tint); tint();
 
   // Pick up status changes made by the admin without reloading the page
   async function refresh() {
