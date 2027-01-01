@@ -133,12 +133,54 @@
       f.append('cv', $('#cv').files[0]);
       btn.disabled = true;
       try {
+        if (window.SITE?.online) {
+          const id = f.get('jobId'), job = find(id), method = await chooseMethod(job.appFee || FEE(id[0] === 'i'), job.t);
+          if (!method) { btn.disabled = false; return; }
+          f.append('channel', method);
+        }
         const r = await api('/api/apply', 'POST', f);
         if (r.url) return location.assign(r.url);
         $('#dlg').close(); await sync(); toast(r.unpaid ? 'Application received. We will contact you about payment.' : 'Test application sent (no money taken)');
       } catch (x) { btn.disabled = false; alert(x.message); }
     };
   };
+
+  // Our own "choose how to pay" page. Numbers and PINs are entered on Paystack's page, never here.
+  function chooseMethod(fee, title) {
+    const make = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+    const amount = 'GH₵' + Number(fee).toFixed(2);
+    const option = (value, mark, name, info) => make('label', { className: 'pm-option' },
+      make('input', { type: 'radio', name: 'pm', value, checked: value === 'mobile_money' }), make('span', { className: 'pm-mark ' + value, textContent: mark }),
+      make('span', {}, make('strong', { textContent: name }), make('small', { textContent: info })));
+    const form = make('form', { method: 'dialog' },
+      make('div', { className: 'pm-head' }, make('img', { src: '/icon-192.png?v=3', alt: '' }), make('small', { textContent: 'Application fee' }), make('b', { textContent: amount }), make('span', { textContent: title })),
+      make('div', { className: 'pm-body' }, make('h3', { textContent: 'How would you like to pay?' }),
+        option('mobile_money', 'MoMo', 'Mobile Money', 'MTN, Telecel, AirtelTigo'), option('card', 'CARD', 'Bank card', 'Visa or Mastercard'),
+        make('button', { className: 'pm-pay', value: 'pay', textContent: 'Continue to pay ' + amount }), make('button', { className: 'pm-back', value: '', textContent: 'Go back' }),
+        make('p', { textContent: '🔒 You will finish on Paystack’s secure page. Your application is sent once payment is confirmed.' })));
+    const d = make('dialog', { className: 'pm' }, form);
+    document.body.append(d); d.showModal();
+    return new Promise(done => {
+      form.addEventListener('submit', e => e.stopPropagation());
+      d.onclose = () => { d.remove(); done(d.returnValue === 'pay' ? form.elements.pm.value : null); };
+    });
+  }
+  document.head.append(Object.assign(document.createElement('style'), { textContent: `
+dialog.pm{width:min(420px,100vw);max-width:100vw;max-height:100dvh;padding:0;border:0;border-radius:18px;overflow:auto;background:#fff;color:#14233c}
+dialog.pm::backdrop{background:#081a33b3}
+.pm-head{display:flex;flex-direction:column;align-items:center;text-align:center;background:#0f2747;color:#fff;padding:22px 20px}
+.pm-head img{width:60px;height:60px;border-radius:14px;margin-bottom:8px}.pm-head b{font-size:34px;line-height:1.2}.pm-head small{opacity:.8}.pm-head span{font-size:14px;opacity:.9}
+.pm-body{padding:20px}.pm-body h3{margin:0 0 12px;font-size:17px}
+.pm-option{display:flex;align-items:center;gap:12px;border:2px solid #e1e7f0;border-radius:14px;padding:14px;margin-bottom:10px;cursor:pointer}
+.pm-option:has(input:checked){border-color:#147a3c;background:#eef8f1}
+.pm-option input{width:18px!important;height:18px!important;min-height:0!important;padding:0!important;border:0!important;box-shadow:none!important;outline:0;background:none!important;flex:none;margin:0;accent-color:#147a3c}.pm-option:has(input:focus-visible){outline:3px solid #7aa7f0}
+.pm-mark{flex:none;width:52px;height:36px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;background:#ffcc00;color:#14233c}.pm-mark.card{background:#1d5fd1;color:#fff}
+.pm-option small{display:block;color:#64718a}
+.pm-body button{display:block;width:100%;border:0;border-radius:99px;font:700 15px system-ui,sans-serif;cursor:pointer}
+.pm-pay{background:#147a3c;color:#fff;padding:15px;margin-top:6px}.pm-back{background:none;color:#64718a;padding:12px}
+.pm-body p{font-size:12px;color:#64718a;text-align:center;margin:4px 0 0}
+@media(max-width:480px){dialog.pm{width:100vw;height:100dvh;margin:0;border-radius:0}}
+` }));
 
   sync().then(() => {
     const p = new URLSearchParams(location.search).get('paid');

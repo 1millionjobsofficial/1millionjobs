@@ -36,7 +36,7 @@ function searchable(items, text, card) {
   return [el('div', { className: 'search' }, box), list];
 }
 function userCard(u) {
-  return el('div', { className: 'card' }, el('b', {}, u.login + (u.blocked ? ' (blocked)' : '')), el('div', {}, `Paid applications: ${u.apps}`),
+  return el('div', { className: 'card' }, el('img', { src: 'icon-192.png?v=3', alt: '2 Million Jobs', width: 110, height: 110 }), el('b', {}, u.login + (u.blocked ? ' (blocked)' : '')), el('div', {}, `Paid applications: ${u.apps}`),
     el('div', { className: 'row' }, button(u.blocked ? 'Unblock' : 'Block', async () => { await api('users/' + u.id, 'PATCH', { blocked: !u.blocked }); await load(); }),
       button('Set new password', async () => { const password = prompt('New password (8 or more characters)'); if (password) { await api('users/' + u.id, 'PATCH', { password }); alert('Password changed.'); } }),
       remove('this user with their applications and CVs', 'users/' + u.id)));
@@ -66,7 +66,7 @@ function show() {
   const fresh = data.apps.filter(a => !a.seen).length;
   document.title = (fresh ? `(${fresh}) ` : '') + 'Admin – 2 Million Jobs';
   const nav = (name, label) => el('button', { className: name === tab ? 'on' : '', onclick: () => { openId = null; query = ''; tab = name; show(); } }, label);
-  $('#bar').replaceChildren(el('b', {}, '2 Million Jobs Admin'), nav('home', 'Dashboard'), nav('apps', 'Applications' + (fresh ? ` (${fresh} new)` : '')),
+  $('#bar').replaceChildren(el('b', {}, el('img', { src: 'icon-192.png?v=3', alt: '', width: 40, height: 40 }), ' 2 Million Jobs Admin'), nav('home', 'Dashboard'), nav('apps', 'Applications' + (fresh ? ` (${fresh} new)` : '')),
     ...(data.owner ? [nav('jobs', 'Jobs'), nav('users', 'Users'), nav('site', 'Website'), nav('visits', 'Visitors'), nav('staff', 'Staff'), nav('orders', 'Orders' + (data.shop.orders.some(o => o.status === 'New') ? ` (${data.shop.orders.filter(o => o.status === 'New').length} new)` : '')), nav('shop', 'Shop products'), nav('delivery', 'Delivery'),
       nav('reviews', 'Reviews' + (data.extras.reviews.some(r => !r.approved) ? ` (${data.extras.reviews.filter(r => !r.approved).length} waiting)` : '')), nav('sales', 'Sales'),
       el('a', { className: 'btn', href: API + '/api/admin/backup' }, 'Backup')] : []),
@@ -148,11 +148,11 @@ function productForm(p = {}) {
   const image = el('input', { type: 'file', accept: '.jpg,.jpeg,.png,.webp' });
   return el('form', { className: 'card', id: 'product', onsubmit: act(async () => {
     const f = new FormData(); if (p.id) f.append('id', p.id);
-    f.append('name', name.value); f.append('price', price.value); f.append('info', info.value); f.append('category', category.value); f.append('unit', unit.value); f.append('oldprice', oldprice.value); if (image.files[0]) f.append('image', image.files[0]);
+    f.append('name', name.value); f.append('price', price.value); f.append('info', info.value); f.append('category', category.value); f.append('unit', unit.value); f.append('oldprice', oldprice.value); if (image.files[0]) f.append('image', await shrink(image.files[0]));
     const r = await fetch(API + '/api/admin/products', { method: 'POST', credentials: 'include', body: f });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not save the product.');
     await load();
-  }) }, el('b', {}, p.id ? 'Edit product' : 'Add a product'), name, price, unit, oldprice, category, info, el('label', {}, 'Picture (JPG, PNG or WebP, up to 2 MB)', image), el('button', {}, 'Save product'));
+  }) }, el('b', {}, p.id ? 'Edit product' : 'Add a product'), name, price, unit, oldprice, category, info, el('label', {}, 'Picture (JPG, PNG or WebP, up to 3 MB)', image), el('button', {}, 'Save product'));
 }
 function orderCard(o) {
     const change = async body => { await api('orders/' + o.id, 'PATCH', body); await load(); };
@@ -231,7 +231,7 @@ function appCard(a) {
     el('div', { className: 'row' }, badge(a.status, a.status === 'Rejected' ? 'bad' : a.status === 'Offer' ? 'good' : ''), a.paid ? badge('Paid', 'good') : badge('NOT PAID', 'warn'),
       ...(a.agreed && a.status === 'Offer' ? [a.due_paid ? badge(`GH₵${a.due_amount} paid`, 'good') : badge(`GH₵${a.due_amount} owing`, 'bad')] : []),
       ...(a.withdrawn ? [badge('Withdrawn', 'bad')] : []), el('span', {}, a.created.slice(0, 10))),
-    el('div', { className: 'row' }, button('Open', async () => { openId = a.id; if (!a.seen) { await api('applications/' + a.id, 'PATCH', { seen: true }); a.seen = 1; } show(); scrollTo(0, 0); })));
+    el('div', { className: 'row' }, button('Open', async () => { openId = a.id; if (!a.seen) { await api('applications/' + a.id, 'PATCH', { seen: true }); a.seen = 1; } show(); scrollTo(0, 0); }), el('a', { className: 'btn', href: `${API}/api/admin/applications/${a.id}/download` }, 'Download')));
   if (!a.seen) card.style.cssText = 'border-left:6px solid #e8a000;background:#fff8e6';
   return card;
 }
@@ -250,7 +250,7 @@ function detail(a) {
     line('Payment', (a.paid ? 'Paid' : 'Not paid') + ` (GH₵${a.fee})`), line('Withdrawn by applicant', a.withdrawn ? 'Yes' : 'No'),
     line(a.agreed ? `Approval fee (GH₵${a.due_amount})` : 'Approval fee', !a.agreed ? 'Applicant was not asked to agree to it' : a.due_paid ? 'Paid' : a.status === 'Offer' ? 'Owing' : 'Due when the stage is Offer'),
     ...(data.owner && a.agreed && !a.due_paid && a.status === 'Offer' ? [button(`Mark GH₵${a.due_amount} received`, async () => { if (confirm(`Confirm you received GH₵${a.due_amount}?`)) await change({ duePaid: true }); })] : []),
-    el('div', { className: 'row' }, ...(/\.pdf$/i.test(a.cv_name) ? [link('View CV', cv + '?view=1')] : []), link('Download CV', cv),
+    el('div', { className: 'row' }, link('Download application', `${API}/api/admin/applications/${a.id}/download`), ...(/\.pdf$/i.test(a.cv_name) ? [link('View CV', cv + '?view=1')] : []), link('Download CV', cv),
       link('Email applicant', 'mailto:' + encodeURIComponent(a.email)), link('WhatsApp', 'https://wa.me/' + phone)),
     el('p', {}, el('b', {}, 'Status (the applicant sees this in their account)')), status,
     el('p', {}, el('b', {}, 'Message to the applicant (they can read this)')), message,
@@ -271,8 +271,10 @@ function jobCard(j) {
 }
 function jobForm(j = {}) {
   const fields = { t: 'Job title', co: 'Company', loc: 'Location', area: 'City (local jobs)', cat: 'Category', pay: 'Pay', exp: 'Expiry date', d: 'Description' }, inp = {};
+  fields.exp = 'Closing date (optional)';
   for (const k in fields) inp[k] = el(k === 'd' ? 'textarea' : 'input', { placeholder: fields[k], value: j[k] || '', required: k !== 'area' && k !== 'exp' });
   inp.exp.type = 'date';
+  const closing = el('label', {}, 'Closing date (optional)', inp.exp);
   const grp = el('select', { disabled: !!j.id }, el('option', { value: 'i' }, 'International'), el('option', { value: 'l' }, 'Local'));
   grp.value = j.id ? j.id[0] : 'i';
   const type = el('select', {}, ...['Full-time', 'Part-time', 'Contract', 'Remote'].map(t => el('option', {}, t))); type.value = j.type || 'Full-time';
@@ -280,19 +282,41 @@ function jobForm(j = {}) {
   const appFee = el('input', { type: 'number', min: 1, step: 1, required: true, value: j.appFee || (j.id?.[0] === 'l' ? data.site.feeLocal : j.id ? data.site.feeIntl : '') });
   const image = el('input', { type: 'file', accept: '.jpg,.jpeg,.png,.webp' });
   const drop = el('input', { type: 'checkbox' });
-  return el('form', { className: 'card', onsubmit: act(async () => {
-    if (image.files[0] && image.files[0].size > 2 * 1024 * 1024) throw new Error('The picture is larger than 2 MB.');
+  const visaLine = el('label', {}, visa, ' Visa sponsored');
+  // Local jobs have no company name or visa field; international jobs have no city field
+  const fit = () => { const local = grp.value === 'l'; inp.co.hidden = local; inp.co.required = !local; visaLine.hidden = local; inp.area.hidden = !local; };
+  grp.onchange = fit; fit();
+  const save = el('button', {}, 'Save job');
+  const form = el('form', { className: 'card', onsubmit: act(async () => {
+    if (save.disabled) return;
+    if (image.files[0] && image.files[0].size > 15 * 1024 * 1024) throw new Error('The picture is larger than 15 MB.');
+    save.disabled = true; save.textContent = 'Saving…';
+    try {
     const id = j.id || grp.value + Date.now().toString(36);
     const body = { type: type.value, visa: visa.checked ? 1 : 0, appFee: Number(appFee.value) };
     for (const k in inp) body[k] = inp[k].value.trim();
+    if (grp.value === 'l') { body.visa = 0; body.co = j.co || ''; }
+    const picture = image.files[0] && await shrink(image.files[0]);
     await api('jobs/' + id, 'PUT', body);
     if (image.files[0]) {
-      const f = new FormData(); f.append('image', image.files[0]);
+      const f = new FormData(); f.append('image', picture, picture.name);
       const r = await fetch(`${API}/api/admin/jobs/${id}/image`, { method: 'POST', credentials: 'include', body: f });
       if (!r.ok) { await load(); throw new Error('The job was saved, but the picture was not. Use Edit to try again.'); }
     } else if (drop.checked) await api(`jobs/${id}/image`, 'DELETE');
     await load();
-  }) }, el('b', {}, j.id ? 'Edit job' : 'Add a job'), grp, ...Object.values(inp), type, el('label', {}, visa, ' Visa sponsored'),
-    el('label', {}, 'Application fee for this job (GH₵)', appFee), el('label', {}, 'Job picture (optional: JPG, PNG or WebP, up to 2 MB)', image), ...(j.image ? [el('label', {}, drop, ' Remove the current picture')] : []), el('div', { className: 'row' }, el('button', {}, 'Save job')));
+    } finally { save.disabled = false; save.textContent = 'Save job'; }
+  }) }, el('b', {}, j.id ? 'Edit job' : 'Add a job'), grp, ...Object.entries(inp).map(([k, field]) => k === 'exp' ? closing : field), type, visaLine,
+    el('label', {}, 'Application fee for this job (GH₵)', appFee), el('label', {}, 'Job picture (optional: JPG, PNG or WebP)', image), ...(j.image ? [el('label', {}, drop, ' Remove the current picture')] : []), el('div', { className: 'row' }, save));
+  return form;
+}
+// Make large photos small before sending them, so saving is quick
+async function shrink(file) {
+  try {
+    const img = await createImageBitmap(file), k = Math.min(1, 1200 / Math.max(img.width, img.height));
+    const canvas = el('canvas', { width: Math.round(img.width * k), height: Math.round(img.height * k) }), c = canvas.getContext('2d');
+    c.fillStyle = '#fff'; c.fillRect(0, 0, canvas.width, canvas.height); c.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.82));
+    return blob && blob.size < file.size ? new File([blob], 'picture.jpg', { type: 'image/jpeg' }) : file;
+  } catch { return file; }
 }
 load().catch(() => {});

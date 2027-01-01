@@ -125,6 +125,7 @@
     const body = node('div'), d = modal(body);
     d.classList.add('drawer'); d.onclick = null;
     const draw = () => {
+      d.classList.remove('checkout');
       for (const id in cart) if (!items.some(p => p.id == id && !p.soldout)) delete cart[id];
       keep('mj_cart', cart);
       const lines = items.filter(p => cart[p.id]);
@@ -139,14 +140,23 @@
     };
     function checkout() {
       if (!logged) return login();
+      d.classList.add('checkout');
       const inputs = {}, fields = [['name', 'Your name', 'text'], ['phone', 'Phone number', 'tel'], ['email', 'Email', 'email'], ['address', 'Delivery address', 'text']];
       const rows = fields.flatMap(([k, label, type]) => { inputs[k] = node('input', { id: 'sh-' + k, type, required: true }); return [node('label', { htmlFor: 'sh-' + k, textContent: label }), inputs[k]]; });
-      const error = node('p', { role: 'alert' }), ok = node('button', { className: 'sh-buy', textContent: 'Place order' });
+      const error = node('p', { role: 'alert' }), ok = node('button', { className: 'sh-buy', textContent: extras.online ? 'Pay securely with Paystack' : 'Place order' });
       const town = node('select', { id: 'sh-town', required: true }, node('option', { value: '', textContent: 'Choose your town' }), ...extras.towns.map(t => node('option', { value: t.id, textContent: `${t.name} (delivery ${money(t.fee)})` })));
       const goods = items.reduce((t, p) => t + p.price * (cart[p.id] || 0), 0), sum = node('strong', { textContent: 'Total ' + money(goods) });
       town.onchange = () => { sum.textContent = 'Total ' + money(goods + (extras.towns.find(t => t.id == town.value)?.fee || 0)); };
       if (extras.towns.length) rows.push(node('label', { htmlFor: 'sh-town', textContent: 'Delivery town' }), town);
-      const form = node('form', {}, node('h3', { textContent: 'Delivery details' }), ...rows, node('p', {}, sum), error, node('div', { className: 'sh-row' }, btn('Back to cart', draw, 'sh-plain'), ok));
+      const summary = node('aside', { className: 'ck-summary' }, node('h3', { textContent: 'Order summary' }),
+        ...items.filter(p => cart[p.id]).map(p => node('div', { className: 'ck-line' },
+          p.hasImage ? node('img', { src: API + '/api/shop/image/' + p.id, alt: '' }) : node('span', { className: 'ck-noimg' }),
+          node('span', {}, node('strong', { textContent: p.name }), node('small', { textContent: `${cart[p.id]} ${p.unit || '×'} at ${money(p.price)}` })),
+          node('b', { textContent: money(p.price * cart[p.id]) }))),
+        node('div', { className: 'ck-total' }, sum),
+        node('p', { className: 'ck-note', textContent: extras.online ? 'You will finish paying on Paystack’s secure page. We never see your card number or mobile money PIN.' : 'Online payment is not available yet. We will contact you to arrange payment.' }));
+      const form = node('form', {}, node('div', { className: 'ck-head' }, node('img', { src: '/icon-192.png?v=3', alt: '' }), node('div', {}, node('h3', { textContent: 'Checkout' }), node('small', { textContent: '2 Million Jobs Shop' }))),
+        node('div', { className: 'ck-grid' }, node('section', {}, node('h3', { textContent: 'Delivery details' }), ...rows, error, ok, btn('Back to cart', draw, 'sh-plain')), summary));
       form.onsubmit = async e => {
         e.preventDefault(); e.stopPropagation(); ok.disabled = true;
         try {

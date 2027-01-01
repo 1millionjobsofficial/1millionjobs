@@ -196,7 +196,7 @@ app.get('/api/jobs', (req, res) => {
   for (const r of all('SELECT grp, body FROM jobs')) out[r.grp].push(JSON.parse(r.body));
   for (const g in out) out[g].sort((a, b) => (b.featured || 0) - (a.featured || 0));
   const site = settings();
-  res.json({ jobs: out, fees: [site.feeLocal, site.feeIntl], site });
+  res.json({ jobs: out, fees: [site.feeLocal, site.feeIntl], site: { ...site, online: !!PSK } });
 });
 app.get('/api/me', auth, (req, res) => {
   const data = JSON.parse(get('SELECT data FROM users WHERE id=?', req.uid).data);
@@ -240,7 +240,8 @@ app.post('/api/apply', auth, upload.single('cv'), async (req, res) => {
   const reference = 'mj-' + a.id + '-' + crypto.randomBytes(6).toString('hex');
   run('INSERT INTO payments VALUES(?,?)', reference, a.id);
   let d;
-  try { d = await paystack('/transaction/initialize', { email, amount: fee * 100, currency: 'GHS', reference, callback_url: BASE_URL + '/pay/callback' }); }
+  const channel = ['mobile_money', 'card'].includes(req.body.channel) ? [req.body.channel] : undefined; // the method chosen on our page
+  try { d = await paystack('/transaction/initialize', { email, amount: fee * 100, currency: 'GHS', reference, callback_url: BASE_URL + '/pay/callback', channels: channel }); }
   catch (e) { console.error(e); return res.status(502).json({ error: 'Could not start the payment. Please try again.' }); }
   res.json({ url: d.authorization_url });
 });
@@ -275,7 +276,7 @@ app.post('/api/admin/login', limit, async (req, res) => {
   res.cookie('asid', t, { ...adminCookie, maxAge: 8 * 36e5 }).json({ ok: true });
 });
 // Staff may only work on applications. Anything not listed here is for the owner.
-const STAFF_MAY = [/^GET \/overview$/, /^GET \/applications\/\d+\/cv$/, /^PATCH \/applications(\/\d+)?$/, /^POST \/logout$/];
+const STAFF_MAY = [/^GET \/applications\/\d+\/download$/, /^GET \/overview$/, /^GET \/applications\/\d+\/cv$/, /^PATCH \/applications(\/\d+)?$/, /^POST \/logout$/];
 app.use('/api/admin', (req, res, next) => {
   const s = get('SELECT staff_id FROM admin_sessions WHERE token=? AND expires>?', adminToken(req), Date.now());
   if (!s) return res.status(401).json({ error: 'Please log in.' });
@@ -321,7 +322,7 @@ app.put('/api/admin/jobs/:id', (req, res) => {
   if ('appFee' in req.body && !(Number.isInteger(req.body.appFee) && req.body.appFee >= 1 && req.body.appFee <= 100000)) return res.status(400).json({ error: 'Enter the application fee as a whole number of at least 1.' });
   delete req.body.image; // pictures are set only by the upload route
   const j = { pub: new Date().toISOString().slice(0, 10), ...job(id), ...req.body, id };
-  if (['t', 'co', 'loc', 'cat', 'type', 'pay', 'd'].some(k => typeof j[k] !== 'string' || !j[k].trim())) return res.status(400).json({ error: 'Fill in all job fields.' });
+  if ((id[0] === 'i' ? ['t', 'co', 'loc', 'cat', 'type', 'pay', 'd'] : ['t', 'loc', 'cat', 'type', 'pay', 'd']).some(k => typeof j[k] !== 'string' || !j[k].trim())) return res.status(400).json({ error: 'Fill in all job fields.' });
   run('INSERT OR REPLACE INTO jobs VALUES(?,?,?)', id, id[0] === 'i' ? 'intl' : 'local', JSON.stringify(j));
   res.json({ ok: true });
 });
@@ -382,26 +383,41 @@ app.post('/api/admin/staff', async (req, res) => {
 app.delete('/api/admin/staff/:id', (req, res) => {
   run('DELETE FROM admin_sessions WHERE staff_id=?', Number(req.params.id)); run('DELETE FROM staff WHERE id=?', Number(req.params.id)); res.json({ ok: true });
 });
+// A small zip writer (no compression)
+const u16 = n => { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; }, u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0); return b; };
+async function* zip(files) {
+  const index = []; let offset = 0;
+  for (const [name, file] of files) {
+    const body = Buffer.isBuffer(file) ? file : await fs.promises.readFile(file).catch(() => null); if (!body) continue;
+    const n = Buffer.from(name), meta = Buffer.concat([u16(20), u16(0), u16(0), u32(0x00210000), u32(zlib.crc32(body)), u32(body.length), u32(body.length), u16(n.length), u16(0)]);
+    index.push(Buffer.concat([u32(0x02014b50), u16(20), meta, u16(0), u16(0), u16(0), u32(0), u32(offset), n]));
+    yield Buffer.concat([u32(0x04034b50), meta, n]); yield body;
+    offset += 30 + n.length + body.length;
+  }
+  const dir = Buffer.concat(index);
+  yield Buffer.concat([dir, u32(0x06054b50), u32(0), u16(index.length), u16(index.length), u32(dir.length), u32(offset), u16(0)]);
+}
+// One application as a readable page plus the CV
+app.get('/api/admin/applications/:id/download', (req, res) => {
+  const a = get('SELECT * FROM apps WHERE id=?', req.params.id);
+  if (!a) return res.sendStatus(404);
+  const form = JSON.parse(a.form), esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const rows = [['Job', job(a.job_id)?.t || a.job_id], ['Sent', a.created], ['Name', form.name], ['Email', form.email], ['Phone', form.phone], ['Address', form.address],
+    ['Gender', form.gender], ['Extra answer', form.extra], ['Message', form.note], ['Status', a.status], ['Application fee', `GH₵${a.fee} (${a.paid ? 'paid' : 'not paid'})`], ['CV file', a.cv_name]];
+  const page = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Application</title><body style="font:15px/1.6 sans-serif;max-width:640px;margin:auto;padding:20px"><h1>2 Million Jobs – Application</h1>`
+    + rows.map(([k, v]) => `<p><b>${k}:</b> ${esc(v) || '—'}</p>`).join('');
+  const who = String(form.name || 'applicant').replace(/[^\w]+/g, '-').slice(0, 40);
+  res.attachment(`application-${a.id}-${who}.zip`);
+  pipeline(Readable.from(zip([['application.html', Buffer.from(page)], ['CV' + path.extname(a.cv_file), path.join(UP, a.cv_file)]])), res, () => {});
+});
+
 // Backup: a zip (no compression) of a clean database copy plus every CV
 app.get('/api/admin/backup', async (req, res) => {
   const copy = path.join(DATA, 'backup-' + crypto.randomUUID() + '.db');
   db.prepare('VACUUM INTO ?').run(copy);
   const files = [['data.db', copy], ...fs.readdirSync(UP).map(f => ['uploads/' + f, path.join(UP, f)])];
-  const u16 = n => { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; }, u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0); return b; };
-  async function* zip() {
-    const index = []; let offset = 0;
-    for (const [name, file] of files) {
-      const body = await fs.promises.readFile(file).catch(() => null); if (!body) continue;
-      const n = Buffer.from(name), meta = Buffer.concat([u16(20), u16(0), u16(0), u32(0x00210000), u32(zlib.crc32(body)), u32(body.length), u32(body.length), u16(n.length), u16(0)]);
-      index.push(Buffer.concat([u32(0x02014b50), u16(20), meta, u16(0), u16(0), u16(0), u32(0), u32(offset), n]));
-      yield Buffer.concat([u32(0x04034b50), meta, n]); yield body;
-      offset += 30 + n.length + body.length;
-    }
-    const dir = Buffer.concat(index);
-    yield Buffer.concat([dir, u32(0x06054b50), u32(0), u16(index.length), u16(index.length), u32(dir.length), u32(offset), u16(0)]);
-  }
   res.attachment('backup-' + new Date().toISOString().slice(0, 10) + '.zip');
-  pipeline(Readable.from(zip()), res, () => fs.rmSync(copy, { force: true }));
+  pipeline(Readable.from(zip(files)), res, () => fs.rmSync(copy, { force: true }));
 });
 
 // Shop
@@ -425,7 +441,7 @@ if (!get("SELECT 1 FROM settings WHERE k='samplesHidden'")) {
   run("INSERT INTO settings VALUES('samplesHidden','1')");
 }
 const picture = multer({ storage: multer.diskStorage({ destination: UP, filename: (q, f, cb) => cb(null, crypto.randomUUID() + path.extname(f.originalname).toLowerCase()) }),
-  limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 10 }, fileFilter: (q, f, cb) => cb(null, /\.(jpe?g|png|webp)$/i.test(f.originalname)) });
+  limits: { fileSize: 3 * 1024 * 1024, files: 1, fields: 10 }, fileFilter: (q, f, cb) => cb(null, /\.(jpe?g|png|webp)$/i.test(f.originalname)) });
 app.get('/api/shop', (req, res) => res.json(all('SELECT id, name, info, price, unit, category, oldprice, soldout, image IS NOT NULL AS hasImage FROM products WHERE active=1 ORDER BY id DESC')));
 app.get('/api/shop/image/:id', (req, res) => {
   const p = get('SELECT image FROM products WHERE id=?', req.params.id);
@@ -540,6 +556,7 @@ app.get('/api/admin/visits', (req, res) => {
 
 // Delivery towns, reviews and sales reports
 app.get('/api/shop/extras', (req, res) => res.json({
+  online: !!PSK,
   towns: all('SELECT id, name, fee FROM towns ORDER BY name'),
   reviews: all('SELECT product_id, name, rating, body FROM reviews WHERE approved=1 ORDER BY id DESC'),
 }));
